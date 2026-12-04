@@ -20,6 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'staff' => \App\Http\Middleware\EnsureStaff::class,
+            'mcp.admin' => \App\Http\Middleware\EnsureMcpAdmin::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

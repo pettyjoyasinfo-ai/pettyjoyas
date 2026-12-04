@@ -42,6 +42,18 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+
+        // Conector de Claude (MCP): "mcp" valida los tokens OAuth que manda Claude y
+        // "mcp_web" es la sesión de la pantalla "Iniciar sesión con Petty Joyas".
+        'mcp' => [
+            'driver' => 'passport',
+            'provider' => 'mcp_users',
+        ],
+
+        'mcp_web' => [
+            'driver' => 'session',
+            'provider' => 'mcp_users',
+        ],
     ],
 
     /*
@@ -65,6 +77,11 @@ return [
         'users' => [
             'driver' => 'eloquent',
             'model' => env('AUTH_MODEL', User::class),
+        ],
+
+        'mcp_users' => [
+            'driver' => 'eloquent',
+            'model' => App\Models\McpUser::class,
         ],
 
         // 'users' => [
