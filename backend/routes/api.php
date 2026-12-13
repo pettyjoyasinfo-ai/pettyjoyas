@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\ChatController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\CouponController;
+use App\Http\Controllers\Api\NavidadGameController;
 use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\DiscountController;
 use App\Http\Controllers\Api\EmailFlowController;
@@ -65,6 +66,12 @@ Route::get('/products/{productId}/can-review', [ReviewController::class, 'canRev
 
 Route::post('/coupons/validate', [CouponController::class, 'validateCode']);
 Route::get('/coupons/active', [CouponController::class, 'active']);
+
+// Juego navideño (libre, por dispositivo): estado y tiros. Límite de pedidos por IP.
+Route::middleware('throttle:40,1')->group(function () {
+    Route::get('/navidad/juego', [NavidadGameController::class, 'status']);
+    Route::post('/navidad/juego/tiro', [NavidadGameController::class, 'shot']);
+});
 
 // Landing de descuento por link único
 Route::get('/promo/{token}', [DiscountController::class, 'showByToken']);
@@ -202,6 +209,7 @@ Route::middleware(['auth:sanctum', 'staff'])->group(function () {
     Route::put('/coupons/{coupon}', [CouponController::class, 'update']);
     Route::delete('/coupons/{coupon}', [CouponController::class, 'destroy']);
     Route::post('/coupons/{coupon}/send', [CouponController::class, 'send']);
+    Route::get('/admin/navidad/juego', [NavidadGameController::class, 'summary']);
     Route::get('/emails', [EmailFlowController::class, 'index']);
     Route::post('/emails', [EmailFlowController::class, 'store']);
     Route::post('/emails/{flow}/toggle', [EmailFlowController::class, 'toggle']);

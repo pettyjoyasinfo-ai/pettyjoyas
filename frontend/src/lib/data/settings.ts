@@ -90,6 +90,24 @@ export type PromoItem = {
 };
 export type PromoSettings = { enabled: boolean; items: PromoItem[] };
 
+/** Navidad: tema de la tienda + juego "Papá Noel tira regalos" (cupón único al embocar). */
+export type NavidadSettings = {
+  theme_enabled: boolean;
+  game_enabled: boolean;
+  /** Tiros por dispositivo. */
+  attempts: number;
+  discount_type: "percent" | "fixed";
+  /** Porcentaje o pesos enteros, según discount_type. */
+  discount_value: number;
+  /** Compra mínima en pesos para usar el cupón (null = sin mínimo). */
+  min_subtotal: number | null;
+  /** Días que vale el cupón ganado. */
+  valid_days: number;
+  /** Segundos antes de que el juego se abra solo (0 = enseguida). */
+  delay_seconds: number;
+  title?: string | null;
+};
+
 export type SiteSettings = {
   announcement: { enabled: boolean; items: AnnouncementItem[] };
   features: { items: FeatureItem[] };
@@ -101,6 +119,7 @@ export type SiteSettings = {
   brands: BrandsSettings;
   instagram: InstagramSettings;
   promo: PromoSettings;
+  navidad: NavidadSettings;
 };
 
 export const DEFAULT_SETTINGS: SiteSettings = {
@@ -182,6 +201,17 @@ export const DEFAULT_SETTINGS: SiteSettings = {
     enabled: false,
     items: [],
   },
+  navidad: {
+    theme_enabled: false,
+    game_enabled: false,
+    attempts: 3,
+    discount_type: "percent",
+    discount_value: 10,
+    min_subtotal: null,
+    valid_days: 7,
+    delay_seconds: 6,
+    title: "¡Ayudá a Papá Noel!",
+  },
 };
 
 // Caché de datos de Next (1 h, etiqueta "settings" para invalidar desde Laravel
@@ -205,6 +235,7 @@ export const getSettings = cache(async (): Promise<SiteSettings> => {
       brands:       data.brands       ?? DEFAULT_SETTINGS.brands,
       instagram:    data.instagram    ?? DEFAULT_SETTINGS.instagram,
       promo:        data.promo        ?? DEFAULT_SETTINGS.promo,
+      navidad:      { ...DEFAULT_SETTINGS.navidad, ...(data.navidad ?? {}) },
     };
   } catch {
     return DEFAULT_SETTINGS;

@@ -127,10 +127,31 @@ class SettingController extends Controller
             'brands.items.*.id'   => ['nullable', 'string', 'max:40'],
             'brands.items.*.name' => ['required', 'string', 'max:80'],
 
+            'navidad'                 => ['sometimes', 'array'],
+            'navidad.theme_enabled'   => ['sometimes', 'boolean'],
+            'navidad.game_enabled'    => ['sometimes', 'boolean'],
+            'navidad.attempts'        => ['sometimes', 'integer', 'min:1', 'max:10'],
+            'navidad.discount_type'   => ['sometimes', 'string', 'in:percent,fixed'],
+            'navidad.discount_value'  => ['sometimes', 'integer', 'min:1', 'max:10000000'],
+            'navidad.min_subtotal'    => ['sometimes', 'nullable', 'integer', 'min:0'],
+            'navidad.valid_days'      => ['sometimes', 'integer', 'min:1', 'max:90'],
+            'navidad.delay_seconds'   => ['sometimes', 'integer', 'min:0', 'max:120'],
+            'navidad.title'           => ['sometimes', 'nullable', 'string', 'max:60'],
+
             'instagram'         => ['sometimes', 'array'],
             'instagram.urls'    => ['sometimes', 'array', 'max:6'],
             'instagram.urls.*'  => ['nullable', 'string', 'max:500', 'regex:/^https:\/\/(www\.)?instagram\.com\/(p|reel)\/[^\s]+$/i'],
         ]);
+
+        if (isset($data['navidad'])) {
+            if (($data['navidad']['discount_type'] ?? null) === 'percent' && ($data['navidad']['discount_value'] ?? 0) > 100) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'navidad.discount_value' => 'Un descuento en porcentaje no puede pasar de 100.',
+                ]);
+            }
+            // Se guarda completo (sobre lo que ya había) para no perder claves al guardar una sola.
+            $data['navidad'] = array_merge(SiteSetting::allWithDefaults()['navidad'], $data['navidad']);
+        }
 
         foreach ($data as $key => $value) {
             SiteSetting::updateOrCreate(['key' => $key], ['value' => $value]);

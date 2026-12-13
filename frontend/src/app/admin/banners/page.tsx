@@ -9,6 +9,7 @@ import { AppearanceNosotros } from "@/components/admin/appearance-nosotros";
 import { AppearanceCollection } from "@/components/admin/appearance-collection";
 import { AppearanceBrands } from "@/components/admin/appearance-brands";
 import { AppearanceInstagram } from "@/components/admin/appearance-instagram";
+import { AppearanceNavidad } from "@/components/admin/appearance-navidad";
 
 export const metadata = { title: "Apariencia" };
 
@@ -22,7 +23,7 @@ export default function AdminApariencia() {
 
       {/* Índice de secciones */}
       <div className="mb-6 flex flex-wrap gap-2 text-xs">
-        {["Barra superior", "Beneficios", "Flyers promocionales", "Hero", "Banners", "Nosotros (home)", "Página Nosotros", "Colección", "Marcas", "Instagram"].map((s) => (
+        {["Navidad", "Barra superior", "Beneficios", "Flyers promocionales", "Hero", "Banners", "Nosotros (home)", "Página Nosotros", "Colección", "Marcas", "Instagram"].map((s) => (
           <span key={s} className="rounded-full border border-line bg-white px-3 py-1.5 text-body">
             {s}
           </span>
@@ -35,6 +36,7 @@ export default function AdminApariencia() {
           <span className="h-1.5 w-1.5 rounded-full bg-green-500" /> Estas secciones se guardan y se reflejan en la tienda al instante.
         </p>
         <div className="flex flex-col gap-6">
+          <AppearanceNavidad />
           <AppearanceHero />
           <AppearanceBars />
           <AppearancePromo />

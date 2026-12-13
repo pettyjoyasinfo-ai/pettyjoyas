@@ -6,7 +6,7 @@ export async function Announcement() {
   if (!announcement.enabled || announcement.items.length === 0) return null;
 
   return (
-    <div className="bg-ink text-white">
+    <div className="announcement-bar bg-ink text-white">
       <div className="mx-auto flex h-10 w-full max-w-[1600px] items-center justify-center gap-5 overflow-hidden whitespace-nowrap px-4 text-xs font-medium tracking-wide">
         {announcement.items.map((item, i) => {
           const Icon = resolveIcon(item.icon);

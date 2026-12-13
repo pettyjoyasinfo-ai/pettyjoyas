@@ -127,6 +127,19 @@ class SiteSetting extends Model
             'instagram' => [
                 'urls' => [],
             ],
+            // Navidad: tema de la tienda y juego "Papá Noel tira regalos" (cada uno con su
+            // interruptor). Ganar = embocar un regalo en la chimenea → cupón único de un uso.
+            'navidad' => [
+                'theme_enabled'  => false,
+                'game_enabled'   => false,
+                'attempts'       => 3,          // tiros por dispositivo
+                'discount_type'  => 'percent',  // percent | fixed (pesos enteros)
+                'discount_value' => 10,
+                'min_subtotal'   => null,       // compra mínima en pesos (opcional)
+                'valid_days'     => 7,          // días que dura el cupón ganado
+                'delay_seconds'  => 6,          // espera antes de abrir el juego solo
+                'title'          => '¡Ayudá a Papá Noel!',
+            ],
             // Slides del hero principal.
             'hero' => [
                 'slides' => [
@@ -148,6 +161,7 @@ class SiteSetting extends Model
         // 'payment' se guardó antes de que existieran los datos de transferencia:
         // se completa clave por clave para que los nuevos defaults también apliquen.
         $all['payment'] = array_merge(static::defaults()['payment'], $stored['payment'] ?? []);
+        $all['navidad'] = array_merge(static::defaults()['navidad'], $stored['navidad'] ?? []);
 
         return $all;
     }

@@ -7,9 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 
 class Coupon extends Model
 {
+    /** Cupones que genera el juego navideño (uno por ganador, un solo uso). */
+    public const SOURCE_NAVIDAD = 'juego_navidad';
+
     protected $fillable = [
         'code', 'type', 'value', 'min_subtotal', 'max_uses', 'used_count',
-        'starts_at', 'expires_at', 'active', 'is_public', 'description',
+        'starts_at', 'expires_at', 'active', 'is_public', 'description', 'source',
     ];
 
     protected $casts = [

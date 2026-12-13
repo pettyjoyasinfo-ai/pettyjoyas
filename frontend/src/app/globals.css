@@ -177,3 +177,111 @@
     transform: translateX(-50%);
   }
 }
+
+/* ───────────────────────────────────────────────────────────────
+   NAVIDAD — tema de la tienda (Apariencia → Navidad → "Tema navideño")
+   (site)/layout.tsx envuelve la tienda en .tema-navidad solo si está prendido,
+   así que el panel admin no cambia. Rojo navideño, verde pino y el dorado de
+   siempre; nieve y guirnalda en components/navidad/navidad-deco.tsx.
+   ─────────────────────────────────────────────────────────────── */
+.tema-navidad {
+  --color-brand-50: #fff1f2;
+  --color-brand-100: #ffe1e3;
+  --color-brand-200: #fec8cc;
+  --color-brand-300: #fb9ea6;
+  --color-brand-400: #f26672;
+  --color-brand-500: #df3646;
+  --color-brand-600: #c41e31;
+  --color-brand-700: #a3172b;
+  --color-brand-800: #861727;
+  --color-brand-900: #701726;
+  --color-brand: #a3172b;
+
+  /* Verde pino en lugar del azul petróleo (barra superior, footer, títulos) */
+  --color-ink: #0f3326;
+  --color-ink-soft: #174433;
+}
+
+/* Barra superior con bastón de caramelo muy sutil */
+.tema-navidad .announcement-bar {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.05) 0 10px,
+    transparent 10px 20px
+  );
+}
+
+/* Footer con filete de bastón de caramelo */
+.tema-navidad footer {
+  border-top: 6px solid transparent;
+  border-image: repeating-linear-gradient(-45deg, #c41e31 0 12px, #ffffff 12px 24px) 6;
+}
+
+/* Guirnalda de luces */
+.navidad-lights {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  height: 18px;
+  padding: 0 12px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.navidad-lights::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0 auto 0;
+  height: 2px;
+  background: #1f4d3a;
+  border-radius: 2px;
+}
+.navidad-lights span {
+  position: relative;
+  top: 4px;
+  width: 7px;
+  height: 11px;
+  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+  box-shadow: 0 0 8px 1px currentColor;
+  animation: navidad-twinkle 1.8s ease-in-out infinite;
+}
+.navidad-lights span:nth-child(n + 19) {
+  display: none;
+}
+@media (min-width: 768px) {
+  .navidad-lights span:nth-child(n + 19) {
+    display: block;
+  }
+}
+@keyframes navidad-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; box-shadow: none; }
+}
+
+/* Nieve: cae sobre la primera pantalla y no tapa clics */
+.navidad-snow {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 100vh;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 30;
+}
+.navidad-snow span {
+  position: absolute;
+  top: -24px;
+  color: #c9dcec;
+  text-shadow: 0 0 2px rgba(15, 51, 38, 0.25);
+  opacity: 0.85;
+  animation-name: navidad-snow;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@keyframes navidad-snow {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  100% { transform: translate3d(var(--drift, 0px), 105vh, 0) rotate(240deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navidad-snow { display: none; }
+  .navidad-lights span { animation: none; }
+}

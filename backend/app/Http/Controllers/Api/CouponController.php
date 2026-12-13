@@ -15,7 +15,10 @@ class CouponController extends Controller
 {
     public function index()
     {
-        return CouponResource::collection(Coupon::latest()->get());
+        // Los cupones del juego navideño (uno por ganador) se ven en Apariencia → Navidad.
+        return CouponResource::collection(
+            Coupon::where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', Coupon::SOURCE_NAVIDAD))->latest()->get()
+        );
     }
 
     /** Cupones activos PÚBLICOS visibles para clientes (sección "Mis cupones"). */
