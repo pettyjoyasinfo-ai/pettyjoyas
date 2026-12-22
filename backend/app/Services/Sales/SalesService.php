@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\SiteSetting;
 use App\Services\Inventory\InventoryService;
+use App\Support\RevalidateFrontend;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -263,5 +264,7 @@ class SalesService
                 }
             }
         });
+
+        RevalidateFrontend::restocked($order->items->pluck('product_id')->all());
     }
 }

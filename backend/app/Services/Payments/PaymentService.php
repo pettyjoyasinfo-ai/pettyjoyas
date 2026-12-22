@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\SiteSetting;
 use App\Services\Sales\SalesService;
+use App\Support\RevalidateFrontend;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -194,6 +195,7 @@ class PaymentService
                 Product::where('id', $item->product_id)->decrement('stock', abs((int) $item->quantity));
             }
         }
+        RevalidateFrontend::sold($order->items->pluck('product_id')->all());
 
         $order->update([
             'payment_status' => 'aprobado',

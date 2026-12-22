@@ -6,6 +6,7 @@ use App\Models\CouponRedemption;
 use App\Models\Order;
 use App\Services\Customers\CustomerService;
 use App\Services\Sales\SalesService;
+use App\Support\RevalidateFrontend;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -160,6 +161,11 @@ class CreateSaleAction
                         $line['product']->decrement('stock', abs($line['quantity']));
                     }
                 }
+            }
+
+            // Si algo se agotó, que la tienda deje de mostrarlo ya.
+            if (! $deferStock) {
+                RevalidateFrontend::sold(array_map(fn ($line) => $line['product']->id, $lines));
             }
 
             // Artículos sin cargar: renglón sin producto (no descuenta stock). La etiqueta los

@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Product;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -24,6 +25,57 @@ class RevalidateFrontend
     public static function product(string $slug): void
     {
         self::paths(["/producto/{$slug}", '/tienda', '/'], ['products', 'categories']);
+    }
+
+    /**
+     * Avisa que se vendieron estos productos. La tienda oculta lo que no tiene stock, así que
+     * sin este aviso lo vendido seguía en el listado (caché de 5 min) y en su ficha (1 h).
+     * Solo avisa si el producto o alguna de sus variantes quedó en 0: vaciar la caché del
+     * catálogo en cada venta cargaría el hosting sin que cambie nada visible.
+     */
+    public static function sold(array $productIds): void
+    {
+        self::stockChanged($productIds, onlyIfSoldOut: true);
+    }
+
+    /** Avisa que estos productos recuperaron stock (devolución, cambio o pedido cancelado). */
+    public static function restocked(array $productIds): void
+    {
+        self::stockChanged($productIds, onlyIfSoldOut: false);
+    }
+
+    /**
+     * Corre después de enviar la respuesta (defer): no demora el cobro, y la transacción de la
+     * venta ya está confirmada cuando la tienda vuelve a pedir el catálogo. Si el pedido
+     * termina en error, Laravel descarta el aviso.
+     */
+    private static function stockChanged(array $productIds, bool $onlyIfSoldOut): void
+    {
+        $ids = array_values(array_unique(array_filter($productIds)));
+        if (! $ids) {
+            return;
+        }
+
+        defer(function () use ($ids, $onlyIfSoldOut) {
+            try {
+                $products = Product::with('variants')->whereIn('id', $ids)->get();
+                if ($onlyIfSoldOut) {
+                    $products = $products->filter(fn (Product $p) => $p->variants->isNotEmpty()
+                        ? $p->variants->contains(fn ($v) => $v->stock <= 0)
+                        : $p->stock <= 0);
+                }
+                if ($products->isEmpty()) {
+                    return;
+                }
+
+                self::paths(
+                    [...$products->map(fn (Product $p) => "/producto/{$p->slug}")->values()->all(), '/tienda', '/'],
+                    ['products'],
+                );
+            } catch (\Throwable $e) {
+                Log::warning('RevalidateFrontend (stock) falló: '.$e->getMessage());
+            }
+        });
     }
 
     /**

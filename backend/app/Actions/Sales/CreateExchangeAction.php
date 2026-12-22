@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Services\Sales\SalesService;
+use App\Support\RevalidateFrontend;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -83,6 +84,11 @@ class CreateExchangeAction
                 }
             }
 
+            RevalidateFrontend::restocked(array_map(
+                fn ($l) => $l['restock'] ? $l['product']->id : null,
+                $inLines,
+            ));
+
             // ── Artículos entregados ───────────────────────────────────────
             $outLines = [];
             $deliveredTotal = 0;
@@ -99,6 +105,7 @@ class CreateExchangeAction
                         $l['product']->decrement('stock', $l['quantity']);
                     }
                 }
+                RevalidateFrontend::sold(array_map(fn ($l) => $l['product']->id, $outLines));
             }
 
             // ── Diferencia y cómo se resuelve ──────────────────────────────
