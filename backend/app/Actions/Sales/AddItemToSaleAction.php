@@ -40,7 +40,7 @@ class AddItemToSaleAction
         }
 
         $price = (int) $data['price'];
-        $discount = $this->discount($price, $data['discount_type'] ?? null, (int) ($data['discount_value'] ?? 0));
+        $discount = $this->sales->manualDiscount($price, $data['discount_type'] ?? null, (int) ($data['discount_value'] ?? 0));
         $total = $price - $discount;
         $method = $data['payment_method'];
         $name = trim($data['name']);
@@ -85,27 +85,5 @@ class AddItemToSaleAction
 
             return $order->load(['items', 'customer', 'payments', 'parent']);
         });
-    }
-
-    /** Descuento en pesos: porcentaje del precio o monto fijo, nunca más que el precio. */
-    private function discount(int $price, ?string $type, int $value): int
-    {
-        if ($value <= 0 || ! $type) {
-            return 0;
-        }
-
-        if ($type === 'percent') {
-            if ($value > 100) {
-                throw ValidationException::withMessages(['discount_value' => 'El descuento no puede pasar de 100%.']);
-            }
-
-            return (int) round($price * $value / 100);
-        }
-
-        if ($value > $price) {
-            throw ValidationException::withMessages(['discount_value' => 'El descuento no puede ser mayor que el precio.']);
-        }
-
-        return $value;
     }
 }

@@ -46,14 +46,34 @@ class StoreSaleRequest extends FormRequest
         });
     }
 
+    public function messages(): array
+    {
+        return [
+            'items.required_without' => 'La venta no tiene artículos.',
+            'manual_items.prohibited' => 'Los artículos sin cargar solo se usan en la venta presencial.',
+            'manual_items.max' => 'Demasiados artículos sin cargar en una sola venta.',
+            'manual_items.*.name.required' => 'Cada artículo sin cargar necesita un nombre.',
+            'manual_items.*.price.required' => 'Cada artículo sin cargar necesita un precio.',
+            'manual_items.*.price.min' => 'El precio tiene que ser de al menos $1.',
+        ];
+    }
+
     public function rules(): array
     {
         return [
             'channel' => ['nullable', Rule::in(['online', 'local'])],
-            'items' => ['required', 'array', 'min:1'],
+            // En el POS la venta puede ser solo de artículos sin cargar (manual_items).
+            'items' => ['required_without:manual_items', 'array'],
             'items.*.product_id' => ['required', 'exists:products,id'],
             'items.*.product_variant_id' => ['nullable', 'exists:product_variants,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
+            // Artículos sin cargar: solo POS (/api/pos/*). El detalle se valida en
+            // SalesService::resolveManualItems, que también cubre las ventas offline.
+            'manual_items' => [Rule::prohibitedIf(fn () => ! $this->is('api/pos/*')), 'nullable', 'array', 'max:'.SalesService::MAX_MANUAL_ITEMS],
+            'manual_items.*.name' => ['required', 'string', 'max:160'],
+            'manual_items.*.price' => ['required', 'integer', 'min:1', 'max:100000000'],
+            'manual_items.*.discount_type' => ['nullable', Rule::in(['percent', 'fixed'])],
+            'manual_items.*.discount_value' => ['nullable', 'integer', 'min:0'],
             'customer' => ['nullable', 'array'],
             'customer.name' => ['nullable', 'string', 'max:255'],
             // Sin sesión, el email es obligatorio: es lo único que permite

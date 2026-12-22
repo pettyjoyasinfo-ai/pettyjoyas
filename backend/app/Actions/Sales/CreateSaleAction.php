@@ -7,10 +7,16 @@ use App\Models\Order;
 use App\Services\Customers\CustomerService;
 use App\Services\Sales\SalesService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Crea una venta (online o presencial), decrementando stock directamente
  * y aplicando el cupón.
+ *
+ * En el POS la venta puede llevar además "artículos sin cargar" (manual_items): cosas que
+ * no están en el catálogo y se venden junto con las escaneadas, en la MISMA venta. Ver
+ * SalesService::resolveManualItems: no tocan stock ni llevan cupón/descuento por
+ * transferencia; su descuento propio se suma al descuento de la venta.
  */
 class CreateSaleAction
 {
@@ -24,16 +30,33 @@ class CreateSaleAction
         return DB::transaction(function () use ($data, $userId, $excludeCartId) {
             $channel = $data['channel'] ?? 'online';
 
-            $resolved = $this->sales->resolveItems($data['items']);
+            $resolved = $this->sales->resolveItems($data['items'] ?? []);
             $lines = $resolved['lines'];
-            $subtotal = $resolved['subtotal'];
+
+            // Artículos sin cargar: solo en el local (el checkout online no los admite).
+            $manualInput = $data['manual_items'] ?? [];
+            if ($manualInput && $channel !== 'local') {
+                throw ValidationException::withMessages(['manual_items' => 'Los artículos sin cargar solo se usan en la venta presencial.']);
+            }
+            $manual = $this->sales->resolveManualItems($manualInput);
+
+            if (! $lines && ! $manual['lines']) {
+                throw ValidationException::withMessages(['items' => 'La venta no tiene artículos.']);
+            }
+
+            // Subtotal = precio de lista de todo; el descuento propio de los artículos sin
+            // cargar va al descuento de la venta, igual que el cupón.
+            $subtotal = $resolved['subtotal'] + $manual['subtotal'];
+            $manualDiscount = $manual['discount'];
+            // Base para cupón y transferencia: todo, ya con el descuento de los sin cargar.
+            $base = $subtotal - $manualDiscount;
 
             // Valida stock real (derivado de movimientos) antes de vender.
             // $excludeCartId: no restar la propia reserva del comprador.
             $this->sales->assertStock($lines, $excludeCartId);
 
             // Cupón.
-            $couponResult = $this->sales->couponDiscount($data['coupon_code'] ?? null, $subtotal);
+            $couponResult = $this->sales->couponDiscount($data['coupon_code'] ?? null, $base);
             $couponDiscount = $couponResult['discount'];
             $coupon = $couponResult['coupon'];
 
@@ -57,9 +80,9 @@ class CreateSaleAction
             // monto registrado en CouponRedemption más abajo.
             $transferDiscount = $this->sales->transferDiscount(
                 $paymentMethod,
-                $this->sales->transferDiscountBase($lines, $subtotal, $couponDiscount),
+                $this->sales->transferDiscountBase($lines, $base, $couponDiscount),
             );
-            $discount = $couponDiscount + $transferDiscount;
+            $discount = $couponDiscount + $transferDiscount + $manualDiscount;
 
             // Cliente (vínculo por email → historial unificado).
             $customer = $this->customers->resolveByEmail($data['customer'] ?? null);
@@ -132,6 +155,22 @@ class CreateSaleAction
                         $line['product']->decrement('stock', abs($line['quantity']));
                     }
                 }
+            }
+
+            // Artículos sin cargar: renglón sin producto (no descuenta stock). La etiqueta los
+            // distingue en el detalle de la venta y deja anotado su descuento.
+            foreach ($manual['lines'] as $m) {
+                $order->items()->create([
+                    'product_id' => null,
+                    'product_variant_id' => null,
+                    'name' => $m['name'],
+                    'variant_label' => $m['discount'] > 0
+                        ? 'Sin cargar · desc. $'.number_format($m['discount'], 0, ',', '.')
+                        : 'Sin cargar',
+                    'image' => null,
+                    'unit_price' => $m['price'],
+                    'quantity' => 1,
+                ]);
             }
 
             // Registro del cupón (solo su parte del descuento, sin mezclar

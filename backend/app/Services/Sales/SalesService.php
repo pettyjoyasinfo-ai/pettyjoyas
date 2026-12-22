@@ -10,6 +10,7 @@ use App\Models\ProductVariant;
 use App\Models\SiteSetting;
 use App\Services\Inventory\InventoryService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class SalesService
 {
@@ -68,6 +69,81 @@ class SalesService
         }
 
         return ['lines' => $lines, 'subtotal' => $subtotal];
+    }
+
+    /** Máximo de artículos sin cargar por venta (es un atajo, no un catálogo paralelo). */
+    public const MAX_MANUAL_ITEMS = 20;
+
+    /**
+     * Artículos "sin cargar" del POS (pedido de Rebe): algo que no está en el catálogo y se
+     * vende junto con productos escaneados, en la misma venta. Se escriben a mano
+     * (nombre + precio + descuento opcional), no tocan stock y no llevan cupón ni descuento
+     * por transferencia: el precio y el descuento son los que pone la vendedora.
+     *
+     * Se valida acá y no solo en el Form Request porque las ventas guardadas offline llegan
+     * por /sync/events directo a CreateSaleAction.
+     *
+     * @param  array<int, array{name?: mixed, price?: mixed, discount_type?: mixed, discount_value?: mixed}>  $items
+     * @return array{lines: array<int, array{name: string, price: int, discount: int}>, subtotal: int, discount: int}
+     */
+    public function resolveManualItems(array $items): array
+    {
+        if (count($items) > self::MAX_MANUAL_ITEMS) {
+            throw ValidationException::withMessages(['manual_items' => 'Demasiados artículos sin cargar en una sola venta.']);
+        }
+
+        $lines = [];
+        $subtotal = 0;
+        $discount = 0;
+
+        foreach (array_values($items) as $i => $it) {
+            $name = trim((string) ($it['name'] ?? ''));
+            $price = filter_var($it['price'] ?? null, FILTER_VALIDATE_INT);
+            if ($name === '' || mb_strlen($name) > 160) {
+                throw ValidationException::withMessages(["manual_items.$i.name" => 'Cada artículo sin cargar necesita un nombre (hasta 160 letras).']);
+            }
+            if ($price === false || $price < 1 || $price > 100000000) {
+                throw ValidationException::withMessages(["manual_items.$i.price" => "El precio de \"$name\" no es válido."]);
+            }
+
+            $type = $it['discount_type'] ?? null;
+            if ($type !== null && ! in_array($type, ['percent', 'fixed'], true)) {
+                throw ValidationException::withMessages(["manual_items.$i.discount_type" => 'Tipo de descuento no válido.']);
+            }
+            $value = filter_var($it['discount_value'] ?? 0, FILTER_VALIDATE_INT);
+            if ($value === false || $value < 0) {
+                throw ValidationException::withMessages(["manual_items.$i.discount_value" => "El descuento de \"$name\" no es válido."]);
+            }
+
+            $lineDiscount = $this->manualDiscount($price, $type, $value, "manual_items.$i.discount_value");
+            $lines[] = ['name' => $name, 'price' => $price, 'discount' => $lineDiscount];
+            $subtotal += $price;
+            $discount += $lineDiscount;
+        }
+
+        return ['lines' => $lines, 'subtotal' => $subtotal, 'discount' => $discount];
+    }
+
+    /** Descuento en pesos de un artículo cargado a mano: % del precio o monto fijo, nunca más que el precio. */
+    public function manualDiscount(int $price, ?string $type, int $value, string $field = 'discount_value'): int
+    {
+        if ($value <= 0 || ! $type) {
+            return 0;
+        }
+
+        if ($type === 'percent') {
+            if ($value > 100) {
+                throw ValidationException::withMessages([$field => 'El descuento no puede pasar de 100%.']);
+            }
+
+            return (int) round($price * $value / 100);
+        }
+
+        if ($value > $price) {
+            throw ValidationException::withMessages([$field => 'El descuento no puede ser mayor que el precio.']);
+        }
+
+        return $value;
     }
 
     /** Verifica stock disponible para todas las líneas. Lanza si falta. */

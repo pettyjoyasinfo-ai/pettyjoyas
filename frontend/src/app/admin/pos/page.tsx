@@ -27,6 +27,7 @@ import {
   Trash2,
   Wallet,
   ListPlus,
+  PackagePlus,
   UserCheck,
   WifiOff,
   X,
@@ -39,6 +40,7 @@ import { syncOutbox } from "@/lib/offline/sync";
 import { formatPrice } from "@/lib/utils";
 import { CashMovementsModal, movementLabel, type CashMovement } from "@/components/admin/pos-cash-movements";
 import { AddToSaleModal } from "@/components/admin/pos-add-to-sale";
+import { ManualItemModal, type ManualTicketItem } from "@/components/admin/pos-manual-item";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -57,13 +59,15 @@ type ProductResult = {
 };
 
 type TicketItem = {
-  productId: number;
+  productId: number | null;
   variantId: string | null;
   name: string;
   variantLabel: string;
   unitPrice: number;
   qty: number;
   imageUrl: string;
+  /** Artículo sin cargar (no está en la página): nombre, precio y descuento escritos a mano. */
+  manual?: ManualTicketItem;
 };
 
 type CashRegister = {
@@ -322,8 +326,27 @@ export default function AdminPOS() {
     searchRef.current?.focus();
   }
 
+  // ── artículo sin cargar: algo que no está en la página, en la misma venta ──
+  const [showManualItem, setShowManualItem] = useState(false);
+
+  function addManualToTicket(item: ManualTicketItem) {
+    setTicket(prev => [...prev, {
+      productId: null,
+      variantId: null,
+      name: item.name,
+      variantLabel: item.discount > 0 ? `Sin cargar · desc. ${formatPrice(item.discount)}` : "Sin cargar",
+      unitPrice: item.price,
+      qty: 1,
+      imageUrl: "",
+      manual: item,
+    }]);
+    setShowManualItem(false);
+  }
+
   function changeQty(idx: number, delta: number) {
     setTicket(prev => {
+      // El descuento de un artículo sin cargar es por unidad: si llevan dos, se agrega dos veces.
+      if (prev[idx]?.manual && delta > 0) return prev;
       const next = [...prev];
       const newQty = next[idx].qty + delta;
       if (newQty <= 0) { next.splice(idx, 1); return next; }
@@ -379,8 +402,27 @@ export default function AdminPOS() {
 
   // ── totals ──
   const subtotal = ticket.reduce((s, t) => s + t.unitPrice * t.qty, 0);
-  const discount = appliedCoupon?.discount ?? 0;
+  // Descuentos propios de los artículos sin cargar + cupón (el backend calcula igual).
+  const manualDiscountTotal = ticket.reduce((s, t) => s + (t.manual?.discount ?? 0), 0);
+  const couponDiscount = appliedCoupon?.discount ?? 0;
+  const discount = couponDiscount + manualDiscountTotal;
   const total    = Math.max(0, subtotal - discount);
+
+  /** Lo que se manda al backend: productos del catálogo por un lado, sin cargar por el otro. */
+  function salePayload() {
+    return {
+      channel: "local",
+      items: ticket.filter(t => !t.manual).map(t => ({ product_id: t.productId, product_variant_id: t.variantId, quantity: t.qty })),
+      manual_items: ticket.filter(t => t.manual).map(t => ({
+        name: t.manual!.name,
+        price: t.manual!.price,
+        discount_type: t.manual!.discountType,
+        discount_value: t.manual!.discountValue || null,
+      })),
+      coupon_code: appliedCoupon?.code,
+      payment_method: payMode,
+    };
+  }
 
   // ── barcode/QR scan — funciona en cualquier parte de la pantalla, sin
   // necesidad de hacer foco en el buscador (ver listener global más abajo) ──
@@ -423,11 +465,8 @@ export default function AdminPOS() {
       adminApiFetch<{ order: { id: string; number: string }; payment: Record<string, unknown> | null }>("/pos/sales", {
         method: "POST",
         body: JSON.stringify({
-          channel: "local",
-          items: ticket.map(t => ({ product_id: t.productId, product_variant_id: t.variantId, quantity: t.qty })),
+          ...salePayload(),
           customer: linkedCustomer ? { email: linkedCustomer.email, name: linkedCustomer.name } : undefined,
-          coupon_code: appliedCoupon?.code,
-          payment_method: payMode,
         }),
       }),
     onSuccess: (res) => {
@@ -448,11 +487,8 @@ export default function AdminPOS() {
 
     if (!isOnline) {
       const eventId = await enqueueEvent("SALE_CREATED", {
-        channel: "local",
-        items: ticket.map(t => ({ product_id: t.productId, product_variant_id: t.variantId, quantity: t.qty })),
+        ...salePayload(),
         customer: linkedCustomer ? { email: linkedCustomer.email } : undefined,
-        coupon_code: appliedCoupon?.code,
-        payment_method: payMode,
       });
       setSaleSuccess({ orderNumber: "OFFLINE", offlineId: eventId.id });
       setSyncCount(c => c + 1);
@@ -645,6 +681,7 @@ export default function AdminPOS() {
         else if (showManual) closeManual();
         else if (showMovements) setShowMovements(false);
         else if (showAddToSale) setShowAddToSale(false);
+        else if (showManualItem) setShowManualItem(false);
         else if (showCreditNote) setShowCreditNote(false);
         else if (showCloseModal) setShowCloseModal(false);
         else if (showShortcuts) setShowShortcuts(false);
@@ -669,6 +706,7 @@ export default function AdminPOS() {
         setTicket(prev => {
           if (prev.length === 0) return prev;
           const idx = prev.length - 1;
+          if (prev[idx].manual && e.key === "+") return prev; // sin cargar: una unidad por renglón
           const newQty = prev[idx].qty + (e.key === "+" ? 1 : -1);
           const next = [...prev];
           if (newQty <= 0) { next.splice(idx, 1); return next; }
@@ -702,7 +740,7 @@ export default function AdminPOS() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingProduct, saleSuccess, showManual, showMovements, showAddToSale, showCreditNote, showCloseModal, showShortcuts]);
+  }, [pendingProduct, saleSuccess, showManual, showMovements, showAddToSale, showManualItem, showCreditNote, showCloseModal, showShortcuts]);
 
   // ─── Loading / Abrir caja ────────────────────────────────────────────────
 
@@ -964,9 +1002,11 @@ export default function AdminPOS() {
             ) : (
               <ul className="divide-y divide-line">
                 {ticket.map((t, idx) => (
-                  <li key={`${t.productId}-${t.variantId}`} className="flex items-center gap-4 px-5 py-4">
-                    <div className="relative h-16 w-14 shrink-0 overflow-hidden rounded-xl bg-stone-bg">
-                      {t.imageUrl && <Image src={t.imageUrl} alt="" fill sizes="56px" className="object-cover" />}
+                  <li key={t.manual ? t.manual.id : `${t.productId}-${t.variantId}`} className="flex items-center gap-4 px-5 py-4">
+                    <div className="relative grid h-16 w-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-stone-bg">
+                      {t.imageUrl
+                        ? <Image src={t.imageUrl} alt="" fill sizes="56px" className="object-cover" />
+                        : t.manual && <PackagePlus className="h-5 w-5 text-muted" />}
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-base font-medium text-ink">{t.name}</p>
@@ -978,7 +1018,12 @@ export default function AdminPOS() {
                         <Minus className="h-3.5 w-3.5" />
                       </button>
                       <span className="w-6 text-center text-base font-medium">{t.qty}</span>
-                      <button onClick={() => changeQty(idx, 1)} className="grid h-8 w-8 place-items-center rounded-full border border-line text-ink hover:border-brand hover:text-brand">
+                      <button
+                        onClick={() => changeQty(idx, 1)}
+                        disabled={!!t.manual}
+                        title={t.manual ? "Si lleva otro, agregalo de nuevo como artículo sin cargar" : undefined}
+                        className="grid h-8 w-8 place-items-center rounded-full border border-line text-ink hover:border-brand hover:text-brand disabled:pointer-events-none disabled:opacity-30"
+                      >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -1047,7 +1092,7 @@ export default function AdminPOS() {
                       className="min-w-0 flex-1 rounded-xl border border-line px-3.5 py-2 font-mono text-sm uppercase outline-none focus:border-brand"
                     />
                     <button
-                      onClick={() => validateCoupon.mutate(subtotal)}
+                      onClick={() => validateCoupon.mutate(subtotal - manualDiscountTotal)}
                       disabled={!couponInput || validateCoupon.isPending}
                       className="shrink-0 rounded-xl border border-line px-3.5 text-xs font-medium text-ink transition hover:border-brand hover:text-brand disabled:opacity-50"
                     >
@@ -1066,10 +1111,16 @@ export default function AdminPOS() {
                     <span className="text-ink">{formatPrice(subtotal)}</span>
                   </div>
                 )}
-                {discount > 0 && (
+                {manualDiscountTotal > 0 && (
+                  <div className="flex justify-between text-sm text-brand">
+                    <span>Descuento artículos sin cargar</span>
+                    <span>-{formatPrice(manualDiscountTotal)}</span>
+                  </div>
+                )}
+                {couponDiscount > 0 && (
                   <div className="flex justify-between text-sm text-brand">
                     <span>Descuento ({appliedCoupon?.code})</span>
-                    <span>-{formatPrice(discount)}</span>
+                    <span>-{formatPrice(couponDiscount)}</span>
                   </div>
                 )}
                 <div className="flex justify-between border-t border-line pt-2 text-xl font-semibold">
@@ -1194,6 +1245,14 @@ export default function AdminPOS() {
                 : <ScanLine className="h-4 w-4 shrink-0 text-muted" />
               }
             </div>
+
+            <button
+              onClick={() => setShowManualItem(true)}
+              className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-brand px-4 py-2.5 text-sm font-medium text-brand transition hover:bg-brand-50"
+              title="Sumar a este ticket algo que todavía no está cargado en la página"
+            >
+              <PackagePlus className="h-4 w-4" /> Artículo sin cargar
+            </button>
 
             {scanFeedback && (
               <div className={`mb-4 flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs ${scanFeedback.ok ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
@@ -1543,6 +1602,7 @@ export default function AdminPOS() {
 
       {/* ── Agregar artículo a una venta ya hecha ──────────────────────── */}
       {showAddToSale && <AddToSaleModal onClose={() => setShowAddToSale(false)} />}
+      {showManualItem && <ManualItemModal onAdd={addManualToTicket} onClose={() => setShowManualItem(false)} />}
 
       {/* ── Venta manual ───────────────────────────────────────────────── */}
       {showManual && (
