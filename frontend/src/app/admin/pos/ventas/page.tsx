@@ -21,6 +21,7 @@ type PosOrder = {
   number: string;
   status: string;
   kind?: string;
+  parentNumber?: string | null;
   paymentMethod: string;
   total: number;
   customer: { name: string; email: string } | null;
@@ -162,7 +163,9 @@ export default function PosVentasPage() {
                   <div>
                     <p className="flex items-center gap-2 text-sm font-semibold text-ink">
                       {o.number}
-                      {o.kind && o.kind !== "venta" && (
+                      {o.kind === "agregado" ? (
+                        <Badge className="bg-brand-50 text-brand normal-case">Agregado a {o.parentNumber ?? "una venta"}</Badge>
+                      ) : o.kind && o.kind !== "venta" && (
                         <Badge className="bg-blue-50 text-blue-700">
                           {o.kind === "cambio" ? "Cambio" : "Devolución"}
                         </Badge>

@@ -14,6 +14,10 @@ class OrderResource extends JsonResource
             'number' => $this->number,
             'channel' => $this->channel?->value,
             'kind' => $this->kind ?? 'venta',
+            // Artículo agregado después a otra venta: número de la venta original.
+            'parentNumber' => $this->parent_order_id
+                ? ($this->relationLoaded('parent') ? $this->parent?->number : $this->parent()->value('number'))
+                : null,
             'status' => $this->status?->value,
             'paymentMethod' => $this->payment_method,
             'paymentStatus' => $this->payment_status,

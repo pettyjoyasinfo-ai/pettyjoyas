@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Order extends Model
 {
     protected $fillable = [
-        'number', 'channel', 'kind', 'customer_id', 'user_id', 'status',
+        'number', 'channel', 'kind', 'parent_order_id', 'customer_id', 'user_id', 'status',
         'payment_method', 'payment_status', 'shipping_method',
         'subtotal', 'discount', 'shipping_cost', 'total', 'coupon_code',
         'address', 'notes',
@@ -45,5 +45,17 @@ class Order extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
+    }
+
+    /** Venta a la que se le agregó este artículo (solo kind = "agregado"). */
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_order_id');
+    }
+
+    /** Artículos agregados después a esta venta. */
+    public function additions(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_order_id');
     }
 }

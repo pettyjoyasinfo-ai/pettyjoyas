@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Actions\Sales\CreateManualSaleAction;
 use App\Actions\Sales\CreateSaleAction;
+use App\Actions\Sales\AddItemToSaleAction;
 use App\Actions\Sales\EditSaleAction;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreManualSaleRequest;
@@ -92,6 +93,34 @@ class PosController extends Controller
         $order = $action->execute($order, $data['payment_method'] ?? null, $data['total'] ?? null);
 
         return new OrderResource($order);
+    }
+
+    /**
+     * Agrega un artículo cargado a mano a una venta presencial ya cobrada (nombre, precio,
+     * descuento y medio de pago). Queda colgado de la venta original; ver AddItemToSaleAction.
+     */
+    public function addItem(Request $request, string $number, AddItemToSaleAction $action)
+    {
+        // Por número (ej. PJ-000123): así se puede tipear el de una venta de otro día.
+        $order = Order::where('number', strtoupper(trim($number)))->first();
+        abort_if(! $order, 404, 'No encontramos una venta con ese número.');
+
+        $data = $request->validate([
+            'name'           => ['required', 'string', 'max:160'],
+            'price'          => ['required', 'integer', 'min:1', 'max:100000000'],
+            'discount_type'  => ['nullable', Rule::in(['percent', 'fixed'])],
+            'discount_value' => ['nullable', 'integer', 'min:0'],
+            'payment_method' => ['required', Rule::in(['efectivo', 'tarjeta', 'transferencia'])],
+        ], [
+            'name.required'           => 'Poné el nombre del artículo.',
+            'price.required'          => 'Poné el precio del artículo.',
+            'price.min'               => 'El precio tiene que ser mayor a 0.',
+            'payment_method.required' => 'Elegí el medio de pago.',
+        ]);
+
+        $added = $action->execute($order, $data, $request->user()->id);
+
+        return response()->json(['order' => new OrderResource($added)], 201);
     }
 
     /** Resumen de ingresos POS del día (para la pantalla del cajero). */

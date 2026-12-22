@@ -27,6 +27,8 @@ type RegisterSummary = {
     total: number;
     count: number;
   };
+  movements?: { id: number; type: "gasto" | "retiro"; amount: number; reason: string; user: string | null; created_at: string }[];
+  movements_total?: number;
 };
 
 type SaleDetail = {
@@ -34,8 +36,9 @@ type SaleDetail = {
   number: string;
   status: string;
   paymentMethod: string;
-  /** venta | cambio | devolucion (asiento de caja de un cambio). */
+  /** venta | cambio | devolucion (asiento de caja de un cambio) | agregado (artículo sumado a otra venta). */
   kind?: string;
+  parentNumber?: string | null;
   total: number;
   customer: { name: string } | null;
   items: { name: string; variantLabel: string | null; unitPrice: number; quantity: number }[];
@@ -246,6 +249,26 @@ export default function PosHistorialPage() {
                     </div>
                   )}
 
+                  {(r.movements?.length ?? 0) > 0 && (
+                    <div className="mt-3 rounded-xl border border-red-100 bg-red-50/50 px-4 py-3 text-xs">
+                      <p className="mb-1.5 flex justify-between font-medium text-ink">
+                        <span>Gastos y retiros de efectivo</span>
+                        <span className="text-red-600">− {formatPrice(r.movements_total ?? 0)}</span>
+                      </p>
+                      <ul className="space-y-1">
+                        {r.movements!.map(m => (
+                          <li key={m.id} className="flex justify-between gap-3 text-body">
+                            <span className="min-w-0 truncate">
+                              {fmtTime(m.created_at)} · {m.type === "gasto" ? "Gasto" : "Retiro"}: {m.reason}{m.user ? ` (${m.user})` : ""}
+                            </span>
+                            <span className="shrink-0 text-red-600">− {formatPrice(m.amount)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="mt-1.5 text-[11px] text-muted">Se restan del efectivo esperado; las ventas no cambian.</p>
+                    </div>
+                  )}
+
                   {r.notes && !sinCaja && (
                     <p className="mt-2 text-xs text-muted italic">Nota: {r.notes}</p>
                   )}
@@ -287,7 +310,9 @@ function SaleDetailRow({
             <Link href={`/admin/pedidos/${s.id}`} className="hover:text-brand hover:underline">
               {s.number}
             </Link>
-            {s.kind && s.kind !== "venta" && (
+            {s.kind === "agregado" ? (
+              <Badge className="bg-brand-50 text-brand normal-case">Agregado a {s.parentNumber ?? "una venta"}</Badge>
+            ) : s.kind && s.kind !== "venta" && (
               <Badge className="bg-blue-50 text-blue-700">{s.kind === "cambio" ? "Cambio" : "Devolución"}</Badge>
             )}
           </p>
@@ -409,6 +434,7 @@ type DayRow = {
   efectivo: { count: number; total: number };
   transferencia: { count: number; total: number };
   tarjeta: { count: number; total: number };
+  movements?: { count: number; total: number };
 };
 
 /**
@@ -462,6 +488,12 @@ function DaySummary() {
                 </div>
               ))}
             </div>
+            {(d.movements?.total ?? 0) > 0 && (
+              <p className="mt-2 text-[11px] text-body">
+                Gastos y retiros: <span className="font-medium text-red-600">− {formatPrice(d.movements!.total)}</span>
+                <span className="text-muted"> ({d.movements!.count})</span>
+              </p>
+            )}
             <button
               onClick={() => setOpenDay(d.date)}
               className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-line py-1.5 text-xs font-medium text-ink transition hover:border-brand hover:text-brand"

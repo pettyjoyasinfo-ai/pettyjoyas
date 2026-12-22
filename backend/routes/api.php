@@ -158,6 +158,7 @@ Route::middleware(['auth:sanctum', 'staff'])->group(function () {
     Route::post('/pos/sales/manual', [PosController::class, 'storeManual']);
     Route::patch('/pos/sales/{order}/confirm-transfer', [PosController::class, 'confirmTransfer']);
     Route::patch('/pos/sales/{order}/edit', [PosController::class, 'editSale']);
+    Route::post('/pos/sales/{number}/add-item', [PosController::class, 'addItem']);
     Route::get('/pos/daily-summary', [PosController::class, 'dailySummary']);
     Route::get('/pos/cash-register/current', [CashRegisterController::class, 'current']);
     Route::get('/pos/cash-register/current/items', [CashRegisterController::class, 'currentItems']);
@@ -166,6 +167,8 @@ Route::middleware(['auth:sanctum', 'staff'])->group(function () {
     Route::get('/pos/cash-register/days/{date}/sales', [CashRegisterController::class, 'daySales'])->where('date', '\d{4}-\d{2}-\d{2}');
     Route::post('/pos/cash-register/open', [CashRegisterController::class, 'open']);
     Route::post('/pos/cash-register/close', [CashRegisterController::class, 'close']);
+    Route::post('/pos/cash-register/movements', [CashRegisterController::class, 'storeMovement']);
+    Route::delete('/pos/cash-register/movements/{movement}', [CashRegisterController::class, 'destroyMovement']);
     Route::get('/pos/cash-register/history', [CashRegisterController::class, 'history']);
     Route::get('/pos/cash-register/{cashRegister}/sales', [CashRegisterController::class, 'sales']);
     Route::get('/pos/credit-notes', [CashRegisterController::class, 'indexCreditNotes']);

@@ -4,12 +4,14 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderResource;
+use App\Models\CashMovement;
 use App\Models\CashRegister;
 use App\Models\CreditNote;
 use App\Models\Order;
 use App\Models\OrderItem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class CashRegisterController extends Controller
 {
@@ -121,7 +123,8 @@ class CashRegisterController extends Controller
         ]);
 
         $summary      = $register->salesSummary();
-        $expectedCash = $register->opening_amount + $summary['efectivo']['total'];
+        // Esperado = apertura + ventas en efectivo − gastos y retiros.
+        $expectedCash = $register->expectedCash($summary);
 
         $register->update([
             'closed_by'      => $request->user()->id,
@@ -192,6 +195,21 @@ class CashRegisterController extends Controller
             }
             $out[$r->dia] = $d;
         }
+        // Gastos y retiros de efectivo por día (no cambian las ventas, se informan aparte).
+        $movs = CashMovement::query()
+            ->where('created_at', '>=', $from)
+            ->get(['amount', 'created_at'])
+            ->groupBy(fn (CashMovement $m) => $m->created_at->copy()->setTimezone(CashRegister::TZ)->toDateString());
+        foreach ($movs as $dia => $list) {
+            $out[$dia] ??= [
+                'date' => $dia, 'count' => 0, 'total' => 0, 'registers' => (int) ($registers[$dia] ?? 0),
+                'efectivo' => $empty(), 'transferencia' => $empty(), 'tarjeta' => $empty(),
+            ];
+            $out[$dia]['movements'] = ['count' => $list->count(), 'total' => (int) $list->sum('amount')];
+        }
+        foreach ($out as $dia => $d) {
+            $out[$dia]['movements'] ??= ['count' => 0, 'total' => 0];
+        }
         krsort($out);
 
         return response()->json(array_values($out));
@@ -210,7 +228,7 @@ class CashRegisterController extends Controller
             ->whereIn('status', ['pagado', 'entregado'])
             ->where('created_at', '>=', $from)
             ->where('created_at', '<', $from->copy()->addDay())
-            ->with(['items', 'customer'])
+            ->with(['items', 'customer', 'parent:id,number'])
             ->latest()
             ->get();
 
@@ -221,11 +239,67 @@ class CashRegisterController extends Controller
     public function sales(CashRegister $cashRegister): JsonResponse
     {
         $orders = $cashRegister->salesQuery()
-            ->with(['items', 'customer'])
+            ->with(['items', 'customer', 'parent:id,number'])
             ->latest()
             ->get();
 
         return OrderResource::collection($orders)->response();
+    }
+
+    // ─── Gastos y retiros de efectivo ───────────────────────
+
+    /** POST /pos/cash-register/movements — registra un gasto o retiro en la caja abierta. */
+    public function storeMovement(Request $request): JsonResponse
+    {
+        $register = CashRegister::current();
+        if (! $register) {
+            return response()->json(['message' => 'Abrí la caja para registrar gastos o retiros.'], 422);
+        }
+
+        $data = $request->validate([
+            'type'   => ['required', Rule::in(CashMovement::TYPES)],
+            'amount' => ['required', 'integer', 'min:1', 'max:100000000'],
+            'reason' => ['required', 'string', 'max:200'],
+        ], [
+            'amount.required' => 'Poné el importe.',
+            'amount.min'      => 'El importe tiene que ser mayor a 0.',
+            'reason.required' => 'Poné el motivo.',
+        ]);
+
+        $available = $register->expectedCash();
+        if ($data['amount'] > $available) {
+            $fmt = '$'.number_format(max(0, $available), 0, ',', '.');
+
+            return response()->json([
+                'message' => "No hay tanto efectivo en la caja: según el sistema hay {$fmt}.",
+                'errors'  => ['amount' => ["No hay tanto efectivo en la caja: según el sistema hay {$fmt}."]],
+            ], 422);
+        }
+
+        $movement = $register->movements()->create([
+            'user_id' => $request->user()->id,
+            'type'    => $data['type'],
+            'amount'  => $data['amount'],
+            'reason'  => trim($data['reason']),
+        ]);
+
+        return response()->json([
+            'movement' => $movement->load('user')->toApi(),
+            'register' => $this->format($register->fresh(['openedBy'])),
+        ], 201);
+    }
+
+    /** DELETE /pos/cash-register/movements/{movement} — borra un gasto/retiro cargado por error (solo con la caja abierta). */
+    public function destroyMovement(CashMovement $movement): JsonResponse
+    {
+        $register = $movement->cashRegister;
+        if ($register->status !== 'open') {
+            return response()->json(['message' => 'La caja ya está cerrada: ese movimiento no se puede borrar.'], 422);
+        }
+
+        $movement->delete();
+
+        return response()->json(['register' => $this->format($register->fresh(['openedBy']))]);
     }
 
     // ─── Notas de crédito ───────────────────────────────────
@@ -285,6 +359,8 @@ class CashRegisterController extends Controller
     private function format(CashRegister $r): array
     {
         $summary = $r->salesSummary();
+        $movements = $r->movements()->with('user')->get();
+        $movementsTotal = (int) $movements->sum('amount');
 
         return [
             'id'             => $r->id,
@@ -298,6 +374,11 @@ class CashRegisterController extends Controller
             'opened_by'      => $r->openedBy?->name,
             'closed_by'      => $r->closedBy?->name,
             'summary'        => $summary,
+            // Gastos y retiros: se restan del efectivo, las ventas quedan igual.
+            'movements'       => $movements->map(fn (CashMovement $m) => $m->toApi())->values(),
+            'movements_total' => $movementsTotal,
+            // Efectivo que debería haber ahora (o al cerrar): apertura + efectivo − retiros.
+            'cash_expected'   => (int) $r->opening_amount + (int) $summary['efectivo']['total'] - $movementsTotal,
         ];
     }
 

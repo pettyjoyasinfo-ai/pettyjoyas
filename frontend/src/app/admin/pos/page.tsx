@@ -25,6 +25,8 @@ import {
   Search,
   Tag,
   Trash2,
+  Wallet,
+  ListPlus,
   UserCheck,
   WifiOff,
   X,
@@ -35,6 +37,8 @@ import { adminApiFetch, apiFetch } from "@/lib/api/client";
 import { enqueueEvent } from "@/lib/offline/db";
 import { syncOutbox } from "@/lib/offline/sync";
 import { formatPrice } from "@/lib/utils";
+import { CashMovementsModal, movementLabel, type CashMovement } from "@/components/admin/pos-cash-movements";
+import { AddToSaleModal } from "@/components/admin/pos-add-to-sale";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -75,6 +79,10 @@ type CashRegister = {
     total: number;
     count: number;
   };
+  // Gastos y retiros de efectivo: se restan del efectivo, no de las ventas.
+  movements?: CashMovement[];
+  movements_total?: number;
+  cash_expected?: number;
 };
 
 type TransferInfo = { alias: string; cbu: string; bank: string; holder: string };
@@ -227,7 +235,7 @@ export default function AdminPOS() {
     if (!window.confirm("¿Finalizar la jornada? Se cierra la sesión de caja de hoy.")) return;
     try {
       if (cashReg) {
-        const expected = cashReg.opening_amount + cashReg.summary.efectivo.total;
+        const expected = cashReg.cash_expected ?? cashReg.opening_amount + cashReg.summary.efectivo.total;
         await adminApiFetch("/pos/cash-register/close", {
           method: "POST",
           body: JSON.stringify({ closing_amount: expected, notes: "Sesión sin caja (omitida)" }),
@@ -531,7 +539,7 @@ export default function AdminPOS() {
   const [closeSinContar, setCloseSinContar] = useState(false);
   const [closeNotes,  setCloseNotes]      = useState("");
   const [showCloseModal, setShowCloseModal] = useState(false);
-  const [closeSummary, setCloseSummary]   = useState<null | { summary: CashRegister["summary"]; expected: number; diff: number | null; closing_amount: number | null }>(null);
+  const [closeSummary, setCloseSummary]   = useState<null | { summary: CashRegister["summary"]; expected: number; diff: number | null; closing_amount: number | null; opening_amount: number; movements?: CashMovement[]; movements_total?: number }>(null);
 
   const [openError, setOpenError] = useState("");
   const openCaja = useMutation({
@@ -546,7 +554,7 @@ export default function AdminPOS() {
 
   const closeCaja = useMutation({
     mutationFn: () =>
-      adminApiFetch<{ summary: CashRegister["summary"]; expected: number; diff: number | null; closing_amount: number | null }>(
+      adminApiFetch<{ summary: CashRegister["summary"]; expected: number; diff: number | null; closing_amount: number | null; opening_amount: number; movements?: CashMovement[]; movements_total?: number }>(
         "/pos/cash-register/close",
         { method: "POST", body: JSON.stringify({ closing_amount: closeSinContar || closeAmount === "" ? null : Math.round(Number(closeAmount)), notes: closeNotes }) }
       ),
@@ -577,6 +585,12 @@ export default function AdminPOS() {
     onSuccess: (res) => { setCnSuccess(res.number); setCnError(""); },
     onError: (e: Error) => { setCnError(e.message || "Error al emitir nota de crédito"); setCnSuccess(""); },
   });
+
+  // ── gastos/retiros de efectivo y artículo agregado a una venta ya hecha (mejoras parte 3) ──
+  const [showMovements, setShowMovements] = useState(false);
+  const [showAddToSale, setShowAddToSale] = useState(false);
+  const cashExpected = cashReg ? (cashReg.cash_expected ?? cashReg.opening_amount + cashReg.summary.efectivo.total) : 0;
+  const movementsTotal = cashReg?.movements_total ?? 0;
 
   // ── venta manual: cobro libre de algo que no está cargado como producto ──
   const [showManual, setShowManual] = useState(false);
@@ -629,6 +643,8 @@ export default function AdminPOS() {
         if (pendingProduct) setPendingProduct(null);
         else if (saleSuccess) afterSale();
         else if (showManual) closeManual();
+        else if (showMovements) setShowMovements(false);
+        else if (showAddToSale) setShowAddToSale(false);
         else if (showCreditNote) setShowCreditNote(false);
         else if (showCloseModal) setShowCloseModal(false);
         else if (showShortcuts) setShowShortcuts(false);
@@ -686,7 +702,7 @@ export default function AdminPOS() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingProduct, saleSuccess, showManual, showCreditNote, showCloseModal, showShortcuts]);
+  }, [pendingProduct, saleSuccess, showManual, showMovements, showAddToSale, showCreditNote, showCloseModal, showShortcuts]);
 
   // ─── Loading / Abrir caja ────────────────────────────────────────────────
 
@@ -850,36 +866,52 @@ export default function AdminPOS() {
           : "Sin caja abierta"
         }
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {isOnline
               ? <Badge className="bg-green-50 text-green-700"><span className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-green-500" /> Online</span></Badge>
               : <Badge className="bg-amber-50 text-amber-700"><span className="flex items-center gap-1.5"><WifiOff className="h-3 w-3" /> Offline</span></Badge>
             }
-            <Link href="/admin/pos/ventas" className="flex items-center gap-1.5 rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand">
+            <Link href="/admin/pos/ventas" className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand">
               <ClipboardList className="h-3.5 w-3.5" /> Ventas
             </Link>
-            <Link href="/admin/pos/cambios" className="flex items-center gap-1.5 rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand">
+            <Link href="/admin/pos/cambios" className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand">
               <ArrowLeftRight className="h-3.5 w-3.5" /> Cambios
             </Link>
-            <Link href="/admin/pos/historial" className="flex items-center gap-1.5 rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand">
+            <Link href="/admin/pos/historial" className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand">
               <History className="h-3.5 w-3.5" /> Historial
             </Link>
             <button
               onClick={() => setShowShortcuts(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand"
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand"
               title="Atajos de teclado"
             >
               <Keyboard className="h-3.5 w-3.5" /> Atajos
             </button>
             <button
               onClick={() => setShowCreditNote(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand"
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand"
             >
               <ClipboardList className="h-3.5 w-3.5" /> Nota de crédito
             </button>
             <button
+              onClick={() => setShowAddToSale(true)}
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand"
+              title="Sumar un artículo cargado a mano a una venta ya cobrada"
+            >
+              <ListPlus className="h-3.5 w-3.5" /> Agregar a una venta
+            </button>
+            {cashReg && (
+              <button
+                onClick={() => setShowMovements(true)}
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-brand hover:text-brand"
+                title="Registrar un gasto o un retiro de efectivo de la caja"
+              >
+                <Wallet className="h-3.5 w-3.5" /> Gasto / retiro
+              </button>
+            )}
+            <button
               onClick={() => setShowManual(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-brand bg-brand-50 px-3 py-1.5 text-xs font-medium text-brand hover:bg-brand hover:text-white"
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-brand bg-brand-50 px-3 py-1.5 text-xs font-medium text-brand hover:bg-brand hover:text-white"
               title="Cobrar algo que no está cargado en el sistema"
             >
               <Plus className="h-3.5 w-3.5" /> Venta manual
@@ -887,7 +919,7 @@ export default function AdminPOS() {
             {cashReg && !skipCaja && (
               <button
                 onClick={() => setShowCloseModal(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-line bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-100"
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-line bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-100"
               >
                 Cerrar caja
               </button>
@@ -910,6 +942,13 @@ export default function AdminPOS() {
                 <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-medium ${colors[key]}`}>
                   {row.count} {row.count === 1 ? "venta" : "ventas"}
                 </span>
+              )}
+              {key === "efectivo" && cashReg && movementsTotal > 0 && (
+                <button onClick={() => setShowMovements(true)} className="mt-2 block text-left text-[11px] leading-snug text-body hover:text-brand">
+                  <span className="text-red-600">− {formatPrice(movementsTotal)}</span> en gastos y retiros
+                  <br />
+                  Efectivo en caja: <strong className="text-ink">{formatPrice(cashExpected)}</strong>
+                </button>
               )}
             </div>
           );
@@ -1297,9 +1336,20 @@ export default function AdminPOS() {
                 <strong>{cashReg ? openedLabel(cashReg.opened_at) : "—"}</strong>
                 {" "}· {cashReg?.summary.count ?? 0} ventas · {formatPrice(cashReg?.summary.total ?? 0)}
               </p>
+              {movementsTotal > 0 && cashReg && (
+                <div className="mt-2 space-y-0.5 border-t border-line pt-2">
+                  <div className="flex justify-between"><span>Apertura</span><span>{formatPrice(cashReg.opening_amount)}</span></div>
+                  <div className="flex justify-between"><span>+ Ventas en efectivo</span><span>{formatPrice(cashReg.summary.efectivo.total)}</span></div>
+                  {(cashReg.movements ?? []).map(m => (
+                    <div key={m.id} className="flex justify-between text-red-600">
+                      <span className="truncate pr-2">− {movementLabel(m.type)}: {m.reason}</span><span className="shrink-0">{formatPrice(m.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               <p className="mt-1">
                 Efectivo esperado en el cajón:{" "}
-                <strong>{formatPrice((cashReg?.opening_amount ?? 0) + (cashReg?.summary.efectivo.total ?? 0))}</strong>
+                <strong>{formatPrice(cashExpected)}</strong>
               </p>
             </div>
             <p className="mb-3 text-xs text-muted">
@@ -1376,6 +1426,20 @@ export default function AdminPOS() {
               <div className="border-t border-line pt-2 flex justify-between font-semibold">
                 <span>Total ventas</span><span>{formatPrice(closeSummary.summary.total)}</span>
               </div>
+              {(closeSummary.movements?.length ?? 0) > 0 && (
+                <div className="space-y-1 rounded-xl border border-red-100 bg-red-50/50 p-3 text-xs">
+                  <p className="font-medium text-ink">Gastos y retiros de efectivo</p>
+                  {closeSummary.movements!.map(m => (
+                    <div key={m.id} className="flex justify-between text-body">
+                      <span className="truncate pr-2">{movementLabel(m.type)}: {m.reason}</span>
+                      <span className="shrink-0 text-red-600">− {formatPrice(m.amount)}</span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between border-t border-red-100 pt-1 font-semibold text-ink">
+                    <span>Total</span><span className="text-red-600">− {formatPrice(closeSummary.movements_total ?? 0)}</span>
+                  </div>
+                </div>
+              )}
               <div className="rounded-xl bg-stone-50 p-3 space-y-1 text-xs">
                 <div className="flex justify-between"><span className="text-body">Efectivo esperado</span><span className="font-medium">{formatPrice(closeSummary.expected)}</span></div>
                 <div className="flex justify-between"><span className="text-body">Efectivo contado</span><span className="font-medium">{closeSummary.closing_amount != null ? formatPrice(closeSummary.closing_amount) : "Sin conteo"}</span></div>
@@ -1467,6 +1531,18 @@ export default function AdminPOS() {
           </div>
         </div>
       )}
+
+      {/* ── Gastos y retiros de efectivo ───────────────────────────────── */}
+      {showMovements && cashReg && (
+        <CashMovementsModal
+          movements={cashReg.movements ?? []}
+          cashExpected={cashExpected}
+          onClose={() => setShowMovements(false)}
+        />
+      )}
+
+      {/* ── Agregar artículo a una venta ya hecha ──────────────────────── */}
+      {showAddToSale && <AddToSaleModal onClose={() => setShowAddToSale(false)} />}
 
       {/* ── Venta manual ───────────────────────────────────────────────── */}
       {showManual && (

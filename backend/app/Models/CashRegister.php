@@ -34,6 +34,29 @@ class CashRegister extends Model
         return $this->hasMany(CreditNote::class);
     }
 
+    /** Gastos y retiros de efectivo de esta caja. */
+    public function movements(): HasMany
+    {
+        return $this->hasMany(CashMovement::class)->orderBy('created_at');
+    }
+
+    /** Total de gastos y retiros (se restan del efectivo, no de las ventas). */
+    public function movementsTotal(): int
+    {
+        return (int) $this->movements()->sum('amount');
+    }
+
+    /**
+     * Efectivo que debería haber en el cajón: lo declarado al abrir + ventas en efectivo
+     * − gastos y retiros. $summary evita volver a calcular las ventas si ya se tienen.
+     */
+    public function expectedCash(?array $summary = null): int
+    {
+        $summary ??= $this->salesSummary();
+
+        return (int) $this->opening_amount + (int) $summary['efectivo']['total'] - $this->movementsTotal();
+    }
+
     /** Zona horaria del negocio (la base y Laravel trabajan en UTC, 3 horas adelantado). */
     public const TZ = \App\Support\BusinessTime::TZ;
 
