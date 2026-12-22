@@ -74,6 +74,8 @@ class StoreSaleRequest extends FormRequest
             'manual_items.*.price' => ['required', 'integer', 'min:1', 'max:100000000'],
             'manual_items.*.discount_type' => ['nullable', Rule::in(['percent', 'fixed'])],
             'manual_items.*.discount_value' => ['nullable', 'integer', 'min:0'],
+            // POS: descuento por transferencia opcional (tildado en la caja).
+            'transfer_discount' => ['nullable', 'boolean'],
             'customer' => ['nullable', 'array'],
             'customer.name' => ['nullable', 'string', 'max:255'],
             // Sin sesión, el email es obligatorio: es lo único que permite

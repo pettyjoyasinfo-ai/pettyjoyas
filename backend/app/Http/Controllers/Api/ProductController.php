@@ -99,6 +99,7 @@ class ProductController extends Controller
             $items = collect($paginator->items());
             $this->attachStockBatch($items);
             $this->discounts->decorate($items, $request->query('promo'));
+            $this->markRestrictedPaymentForStaff($items, $request);
 
             return ProductResource::collection($items)->additional([
                 'meta' => [
@@ -121,6 +122,7 @@ class ProductController extends Controller
         $products = $query->get();
         $this->attachStockBatch($products);
         $this->discounts->decorate($products, $request->query('promo'));
+        $this->markRestrictedPaymentForStaff($products, $request);
 
         return ProductResource::collection($products);
     }
@@ -201,6 +203,22 @@ class ProductController extends Controller
     }
 
     /** Búsqueda por código de barras (scanner del POS / inventario). */
+    /**
+     * Marca los productos de Oro (pago restringido, sin descuento por transferencia) solo para el
+     * panel: el POS lo necesita para mostrar el mismo total que registra el servidor. Al público
+     * no se le agrega, para no cambiar el listado que se cachea.
+     */
+    private function markRestrictedPaymentForStaff($products, Request $request): void
+    {
+        if (! $request->user('sanctum')?->isStaff()) {
+            return;
+        }
+        $ids = Category::restrictedPaymentCategoryIds();
+        foreach ($products as $p) {
+            $p->restricted_payment = in_array($p->category_id, $ids, true);
+        }
+    }
+
     public function lookup(Request $request)
     {
         $barcode = $request->query('barcode');
@@ -211,6 +229,8 @@ class ProductController extends Controller
             ->firstOrFail();
 
         $this->attachStock($product);
+        // El POS lo usa para calcular el descuento por transferencia igual que el servidor (Oro no lleva).
+        $product->restricted_payment = in_array($product->category_id, Category::restrictedPaymentCategoryIds(), true);
 
         // Si el código escaneado es el de una variante puntual (no el del
         // producto), lo indicamos aparte: el POS agrega esa variante directo

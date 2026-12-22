@@ -35,6 +35,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Card, FieldLabel, PageHeader } from "@/components/admin/ui";
 import { adminApiFetch, apiFetch } from "@/lib/api/client";
+import { usePublicSettings } from "@/lib/api/admin";
 import { enqueueEvent } from "@/lib/offline/db";
 import { syncOutbox } from "@/lib/offline/sync";
 import { formatPrice } from "@/lib/utils";
@@ -56,6 +57,8 @@ type ProductResult = {
   // Presente solo en /products/lookup: si el código escaneado era el de una
   // variante puntual, acá viene su id para agregarla directo, sin preguntar.
   matchedVariantId?: string | null;
+  /** Oro (pago restringido): no lleva descuento por transferencia. */
+  restrictedPayment?: boolean;
 };
 
 type TicketItem = {
@@ -68,6 +71,8 @@ type TicketItem = {
   imageUrl: string;
   /** Artículo sin cargar (no está en la página): nombre, precio y descuento escritos a mano. */
   manual?: ManualTicketItem;
+  /** Oro: no lleva descuento por transferencia. */
+  restricted?: boolean;
 };
 
 type CashRegister = {
@@ -319,7 +324,7 @@ export default function AdminPOS() {
         next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
         return next;
       }
-      return [...prev, { productId: product.id, variantId: id, name: product.name, variantLabel: label, unitPrice: price, qty: 1, imageUrl: img }];
+      return [...prev, { productId: product.id, variantId: id, name: product.name, variantLabel: label, unitPrice: price, qty: 1, imageUrl: img, restricted: !!product.restrictedPayment }];
     });
     setSearchQuery("");
     setPendingProduct(null);
@@ -394,6 +399,11 @@ export default function AdminPOS() {
 
   // ── payment ──
   const [payMode, setPayMode] = useState<PayMode>("efectivo");
+  // Descuento por transferencia: en el local es opcional (lo tilda la vendedora). Lo que se ve
+  // acá es lo que registra el servidor (CreateSaleAction), sin Oro ni artículos sin cargar.
+  const [transferDiscountOn, setTransferDiscountOn] = useState(false);
+  const { data: publicSettings } = usePublicSettings();
+  const transferPct = Number(publicSettings?.payment?.descuento_transferencia ?? 0) || 0;
   const [copied,  setCopied]  = useState("");
 
   function copy(text: string, key: string) {
@@ -405,7 +415,15 @@ export default function AdminPOS() {
   // Descuentos propios de los artículos sin cargar + cupón (el backend calcula igual).
   const manualDiscountTotal = ticket.reduce((s, t) => s + (t.manual?.discount ?? 0), 0);
   const couponDiscount = appliedCoupon?.discount ?? 0;
-  const discount = couponDiscount + manualDiscountTotal;
+  const applyTransfer = payMode === "transferencia" && transferDiscountOn && transferPct > 0;
+  // Igual que SalesService::transferDiscountBase: solo lo del catálogo que no es Oro, con el cupón
+  // repartido en proporción sobre el total (ya sin el descuento de los artículos sin cargar).
+  const transferBaseTotal = subtotal - manualDiscountTotal;
+  const transferEligible = ticket.reduce((s, t) => (t.manual || t.restricted ? s : s + t.unitPrice * t.qty), 0);
+  const transferDiscount = applyTransfer && transferBaseTotal > 0
+    ? Math.round(Math.round(transferEligible * (transferBaseTotal - couponDiscount) / transferBaseTotal) * transferPct / 100)
+    : 0;
+  const discount = couponDiscount + manualDiscountTotal + transferDiscount;
   const total    = Math.max(0, subtotal - discount);
 
   /** Lo que se manda al backend: productos del catálogo por un lado, sin cargar por el otro. */
@@ -421,6 +439,7 @@ export default function AdminPOS() {
       })),
       coupon_code: appliedCoupon?.code,
       payment_method: payMode,
+      transfer_discount: applyTransfer,
     };
   }
 
@@ -511,6 +530,7 @@ export default function AdminPOS() {
     setCustomerEmail("");
     setSaleSuccess(null);
     setPayMode("efectivo");
+    setTransferDiscountOn(false);
   }
 
   // ── borrador del ticket ──
@@ -530,6 +550,7 @@ export default function AdminPOS() {
         if (d?.v === 1 && fresh && Array.isArray(d.ticket) && d.ticket.length > 0) {
           setTicket(d.ticket);
           if (d.payMode === "efectivo" || d.payMode === "transferencia" || d.payMode === "tarjeta") setPayMode(d.payMode);
+          if (d.transferDiscountOn === true) setTransferDiscountOn(true);
           if (d.appliedCoupon) { setAppliedCoupon(d.appliedCoupon); setCouponInput(d.appliedCoupon.code ?? ""); }
           if (d.linkedCustomer) setLinkedCustomer(d.linkedCustomer);
           if (typeof d.customerEmail === "string") setCustomerEmail(d.customerEmail);
@@ -552,12 +573,12 @@ export default function AdminPOS() {
       if (ticket.length === 0 || saleSuccess) { localStorage.removeItem(DRAFT_KEY); return; }
       localStorage.setItem(
         DRAFT_KEY,
-        JSON.stringify({ v: 1, savedAt: Date.now(), ticket, payMode, appliedCoupon, linkedCustomer, customerEmail }),
+        JSON.stringify({ v: 1, savedAt: Date.now(), ticket, payMode, transferDiscountOn, appliedCoupon, linkedCustomer, customerEmail }),
       );
     } catch {
       /* idem */
     }
-  }, [draftReady, ticket, payMode, appliedCoupon, linkedCustomer, customerEmail, saleSuccess]);
+  }, [draftReady, ticket, payMode, transferDiscountOn, appliedCoupon, linkedCustomer, customerEmail, saleSuccess]);
 
   // Aviso nativo del navegador si se intenta cerrar o recargar con un ticket a medio armar.
   useEffect(() => {
@@ -1123,6 +1144,12 @@ export default function AdminPOS() {
                     <span>-{formatPrice(couponDiscount)}</span>
                   </div>
                 )}
+                {transferDiscount > 0 && (
+                  <div className="flex justify-between text-sm text-brand">
+                    <span>Descuento transferencia ({transferPct}%)</span>
+                    <span>-{formatPrice(transferDiscount)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between border-t border-line pt-2 text-xl font-semibold">
                   <span className="text-ink">Total</span>
                   <span className="text-ink">{formatPrice(total)}</span>
@@ -1164,6 +1191,24 @@ export default function AdminPOS() {
 
             {payMode === "transferencia" && (
               <div className="flex flex-col gap-3">
+                {transferPct > 0 && (
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line px-3.5 py-2.5 text-sm hover:border-brand">
+                    <input
+                      type="checkbox"
+                      checked={transferDiscountOn}
+                      onChange={e => setTransferDiscountOn(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-[var(--color-brand,#821f40)]"
+                    />
+                    <span>
+                      <span className="font-medium text-ink">Aplicar {transferPct}% de descuento por transferencia</span>
+                      <span className="block text-[11px] text-muted">
+                        {transferDiscount > 0
+                          ? `Descuenta ${formatPrice(transferDiscount)}. No se aplica a productos de Oro ni a artículos sin cargar.`
+                          : "No se aplica a productos de Oro ni a artículos sin cargar."}
+                      </span>
+                    </span>
+                  </label>
+                )}
                 <p className="text-center text-sm text-body">El cliente transfiere <span className="font-semibold text-ink">{formatPrice(total)}</span>:</p>
                 {transferInfo && (
                   <div className="rounded-xl bg-stone-50 p-4 text-sm space-y-2">

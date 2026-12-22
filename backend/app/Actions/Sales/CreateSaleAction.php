@@ -78,10 +78,15 @@ class CreateSaleAction
             // el subtotal ya con el cupón aplicado y sin productos de Oro (que
             // no llevan este descuento). Separado del cupón para no inflar el
             // monto registrado en CouponRedemption más abajo.
-            $transferDiscount = $this->sales->transferDiscount(
-                $paymentMethod,
-                $this->sales->transferDiscountBase($lines, $base, $couponDiscount),
-            );
+            // En el local es opcional (pedido de Rebe): solo si la vendedora tilda "aplicar
+            // descuento por transferencia" en el POS, así lo registrado = lo que ve en pantalla.
+            $applyTransfer = $channel !== 'local' || ! empty($data['transfer_discount']);
+            $transferDiscount = $applyTransfer
+                ? $this->sales->transferDiscount(
+                    $paymentMethod,
+                    $this->sales->transferDiscountBase($lines, $base, $couponDiscount),
+                )
+                : 0;
             $discount = $couponDiscount + $transferDiscount + $manualDiscount;
 
             // Cliente (vínculo por email → historial unificado).
